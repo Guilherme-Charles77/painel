@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Acesso</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <style>
+    /* Página pública: apenas login. Não descreve o que existe depois dele. */
+    :root{--bg:#f3f5f8;--card:#fff;--ink:#18202c;--muted:#667085;--line:#d9dee7;--accent:#1f2a3d;--accent-ink:#fff;--error:#b42318;--focus:#3e63dd}
+    @media (prefers-color-scheme:dark){:root{--bg:#0e1117;--card:#161b24;--ink:#e6e9ef;--muted:#98a2b3;--line:#2a3140;--accent:#e6e9ef;--accent-ink:#0e1117;--error:#f97066;--focus:#8da4ef}}
+    @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+    *{box-sizing:border-box}
+    html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+    main{min-height:100vh;display:grid;place-items:center;padding:24px}
+    .card{width:min(380px,100%);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:32px 28px}
+    .lock{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--bg);border:1px solid var(--line);margin-bottom:20px}
+    h1{font-size:24px;line-height:1.15;margin:0 0 6px}
+    p{margin:0;color:var(--muted);font-size:15px}
+    form{display:grid;gap:8px;margin-top:24px}
+    label{font-size:13px;font-weight:600}
+    input{width:100%;height:48px;border:1px solid var(--line);border-radius:10px;padding:0 14px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);outline:0}
+    input:focus-visible{border-color:var(--focus);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 25%,transparent)}
+    button{height:48px;margin-top:8px;border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:600;cursor:pointer}
+    button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+    button:disabled{opacity:.6;cursor:wait}
+    .msg{min-height:22px;margin-top:4px;font-size:14px;color:var(--error)}
+    .wait{display:grid;justify-items:center;gap:14px;color:var(--muted);font-size:14px}
+    .spin{width:28px;height:28px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--ink);animation:r .8s linear infinite}
+    @keyframes r{to{transform:rotate(360deg)}}
+    .retry{height:40px;padding:0 16px;margin:0}
+    [hidden]{display:none!important}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="wait" id="wait" aria-live="polite">
+      <div class="spin" aria-hidden="true"></div>
+      <span id="waitText">Carregando</span>
+      <button class="retry" id="retry" type="button" hidden>Tentar de novo</button>
+    </div>
+
+    <section class="card" id="login" hidden>
+      <div class="lock" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      </div>
+      <h1>Entrar</h1>
+      <p>Digite a senha para continuar.</p>
+      <form id="form" novalidate>
+        <label for="password">Senha</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <div class="msg" id="msg" role="alert"></div>
+        <button id="submit" type="submit">Entrar</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+  (() => {
+    // Tudo dentro desta função: depois do login a página é substituída e
+    // nenhum nome global daqui pode colidir com os do conteúdo carregado.
+    const API = 'https://script.google.com/macros/s/AKfycbz1mMgTXUeYzuhnU9WGvdO1i62RQEBrFl_hGTBvF7SXtLdP7RO3id5URi0gQLWMry6j5w/exec';
+    const SESSION = 'app-session';
+    const BUNDLE = 'app-bundle';
+    const BUNDLE_VERSION = 'app-bundle-v';
+    const TOKEN = /^[a-f0-9]{64}$/;
+
+    const $ = id => document.getElementById(id);
+    const read = key => { try { return localStorage.getItem(key) || ''; } catch (_) { return ''; } };
+    const write = (key, value) => { try { localStorage.setItem(key, value); return true; } catch (_) { return false; } };
+    const drop = key => { try { localStorage.removeItem(key); } catch (_) {} };
+    const forget = () => { drop(SESSION); drop(BUNDLE); drop(BUNDLE_VERSION); };
+
+    async function call(action, args, token) {
+      let response;
+      try {
+        response = await fetch(API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ token: token || '', action, args: args || [] }),
+          redirect: 'follow'
+        });
+      } catch (_) {
+        throw Object.assign(new Error(navigator.onLine === false ? 'Sem conexão com a internet.' : 'Não foi possível conectar.'), { code: 'NETWORK' });
+      }
+      let payload;
+      try { payload = await response.json(); } catch (_) { throw Object.assign(new Error('Resposta inesperada.'), { code: 'NETWORK' }); }
+      if (!payload || !payload.ok) throw Object.assign(new Error((payload && payload.error) || 'Falha.'), { code: payload && payload.code });
+      return payload.result;
+    }
+
+    function showWait(text, canRetry) {
+      $('login').hidden = true;
+      $('wait').hidden = false;
+      $('waitText').textContent = text || 'Carregando';
+      $('retry').hidden = !canRetry;
+      $('wait').querySelector('.spin').hidden = Boolean(canRetry);
+    }
+
+    function showLogin(message) {
+      $('wait').hidden = true;
+      $('login').hidden = false;
+      $('msg').textContent = message || '';
+      $('submit').disabled = false;
+      $('password').value = '';
+      $('password').focus();
+    }
+
+    function mount(html) {
+      document.open();
+      document.write(html);
+      document.close();
+    }
+
+    async function open(retried) {
+      const token = read(SESSION);
+      if (!TOKEN.test(token)) return showLogin();
+
+      showWait('Carregando');
+      const cachedHtml = read(BUNDLE);
+      const cachedVersion = cachedHtml ? read(BUNDLE_VERSION) : '';
+      try {
+        const result = await call('open', [{ version: cachedVersion }], token);
+        let html = result.html;
+        if (html) {
+          if (!write(BUNDLE, html) || !write(BUNDLE_VERSION, result.version)) { drop(BUNDLE); drop(BUNDLE_VERSION); }
+        } else {
+          html = cachedHtml;
+        }
+        if (!html) {
+          drop(BUNDLE_VERSION);
+          return retried ? showWait('Não foi possível carregar.', true) : open(true);
+        }
+        try {
+          if (result.bootstrap) sessionStorage.setItem('app-boot', JSON.stringify({ at: Date.now(), data: result.bootstrap }));
+        } catch (_) {}
+        mount(html);
+      } catch (error) {
+        if (error.code === 'UNAUTHORIZED') {
+          forget();
+          return showLogin('Sua sessão terminou. Entre novamente.');
+        }
+        showWait(error.message || 'Não foi possível carregar.', true);
+      }
+    }
+
+    $('form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const password = $('password').value;
+      if (!password) { $('msg').textContent = 'Digite a senha.'; return; }
+      $('submit').disabled = true;
+      $('msg').textContent = '';
+      try {
+        const result = await call('login', [{ password }]);
+        write(SESSION, result.token);
+        open(false);
+      } catch (error) {
+        showLogin(error.message || 'Não foi possível entrar.');
+      }
+    });
+    $('retry').addEventListener('click', () => open(false));
+
+    open(false);
+  })();
+  </script>
+</body>
+</html>
